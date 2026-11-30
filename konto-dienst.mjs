@@ -29,6 +29,7 @@
  *      per Code (ohne Konto, nur Papiere und Prüfergebnis, höchstens 7 Tage). Die Rechte werden bei jeder Anfrage auf dem Server geprüft. Zwei weitere
  *      Tabellen „freigabe“ und „kontrolle“ (schema.sql, ab „13c“).
  * 13h: Alarm-Nachrichten (Push und E-Mail) an die angemeldeten Geräte, Tabelle push_ziel (seit 2.0.120)
+ * 13t: Warnung, wenn ein Wachgerät verstummt, Ladestrom weg, Akku niedrig (seit 2.0.148). Tabelle wache_leben (13t.sql).
  * 13i: Fahrzeug wiederfinden (seit 2.0.132). Nach einem Alarm meldet das wachende Gerät alle 30 Sekunden seine Position als Block, der auf dem Gerät
  *      mit dem Schlüsselwort verschlüsselt ist (der Dienst kann ihn nicht lesen). Je Gerät gibt es nur den letzten Block. Beim Beenden wird er geleert,
  *      nach sieben Tagen wird die Zeile gelöscht. Tabelle wache_lage (13i.sql).
@@ -81,7 +82,7 @@
  */
 
 export const DIENST = 'mobimory-konto';
-export const VERSION = '13s';
+export const VERSION = '13t';
 
 /* Die Laufzeit von Cloudflare lehnt mehr als 100 000 Runden ab. Die Zahl steht im gespeicherten Wert, sie lässt sich später erhöhen. */
 export const PBKDF2_RUNDEN = 100000;
@@ -2123,6 +2124,8 @@ async function gesundheit(env) {
   try { await datenbank(env).prepare('SELECT 1 FROM lese_nutzung LIMIT 1').first(); lesenTab = true; } catch (e) { lesenTab = false; }
   let wiederfinden = false;
   try { await datenbank(env).prepare('SELECT 1 FROM wache_lage LIMIT 1').first(); wiederfinden = true; } catch (e) { wiederfinden = false; }
+  let wachleben = false;
+  try { await datenbank(env).prepare('SELECT 1 FROM wache_leben LIMIT 1').first(); wachleben = true; } catch (e) { wachleben = false; }
   let mobalarm = false;
   try { await datenbank(env).prepare('SELECT 1 FROM mob_lage LIMIT 1').first(); mobalarm = true; } catch (e) { mobalarm = false; }
   let gutscheine = false;
@@ -2130,7 +2133,7 @@ async function gesundheit(env) {
   const bezahlung = { tabellen: bezTabellen, gutscheine, paypal: paypalEingerichtet(env), paypalEchtgeld: !!(env && env.PAYPAL_LIVE === '1'), ueberweisung: !!ueberweisungDaten(env), freischalten: !!adminToken(env), beleg: !!belegAnschrift(env) };
   return {
     ok: true, dienst: DIENST, version: VERSION, app: { mindestversion: appMindestversion(env) },
-    datenbank: !!(env && env.DB), tabellen, abgleich, dateien, freigaben, stufen, rollen, verleih, mitnutzung, planung, leihpapiere, rueckgabe, stoerungsmail: true, waechter, wiederfinden, mobalarm,
+    datenbank: !!(env && env.DB), tabellen, abgleich, dateien, freigaben, stufen, rollen, verleih, mitnutzung, planung, leihpapiere, rueckgabe, stoerungsmail: true, waechter, wiederfinden, wachleben, mobalarm,
     routen: { tabellen: routenTab, schluessel: !!(env && typeof env.HERE_SCHLUESSEL === 'string' && env.HERE_SCHLUESSEL.trim().length >= 8) },
     lesen: { tabelle: lesenTab, schluessel: !!(env && typeof env.GOOGLE_VISION_KEY === 'string' && env.GOOGLE_VISION_KEY.trim().length >= 8) },
     recherche: !!(env && typeof env.RECHERCHE_URL === 'string' && /^https:\/\//.test(env.RECHERCHE_URL) && typeof env.RECHERCHE_TOKEN === 'string' && env.RECHERCHE_TOKEN.length >= 8),
@@ -2673,7 +2676,86 @@ async function wacheEnde(request, env, db, jetzt) {
   const k = lageKennung(await bodyLesen(request));
   await db.prepare('INSERT INTO wache_lage (nutzer_id, geraet, alarm_am, daten, seit, am, beendet) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT(nutzer_id, geraet) DO UPDATE SET alarm_am = excluded.alarm_am, daten = excluded.daten, am = excluded.am, beendet = 1')
     .bind(a.id, k.geraet, k.alarmAm, '', jetzt, jetzt).run();
+  try { await db.prepare('UPDATE wache_leben SET beendet = 1 WHERE nutzer_id = ? AND geraet = ?').bind(a.id, k.geraet).run(); } catch (e) { if (!fehltTabelle(e)) throw e; }
   return { ok: true };
+}
+
+/* ---------- 13t: Wachgerät verstummt, Ladestrom weg, Akku niedrig (seit 2.0.148) ----------
+ * Bei laufender Wache mit Haken meldet sich das Gerät alle 5 Minuten (Lebenszeichen, ohne Position). Bleibt es 15 Minuten aus, schickt der
+ * Auslöser einmal Push an die anderen Geräte und eine E-Mail. Tabelle wache_leben (13t.sql). wache_seit ist die Startzeit der Wache nach der Uhr
+ * des Geräts: Sie trennt eine beendete Wache von der nächsten. */
+export const LEBEN_STILL = 15 * MINUTE;
+const LEBEN_BEHALTEN = 7 * TAG;
+const VERSTUMMT_TEXT = { art: 'verstummt', titel: 'MobiMory: Wachgerät meldet sich nicht', text: 'Ein Gerät mit laufender Wache hat sich seit 15 Minuten nicht gemeldet. Bitte nach Fahrzeug und Gerät sehen.' };
+export const WACHE_MELDUNGEN = {
+  strom_weg: { art: 'strom', titel: 'MobiMory: Ladestrom weg', text: 'Das Wachgerät bekommt seit 2 Minuten keinen Ladestrom. Es läuft auf seinem Akku.' },
+  akku_niedrig: { art: 'akku', titel: 'MobiMory: Akku des Wachgeräts niedrig', text: 'Der Akku des Wachgeräts hat nur noch 30 % oder weniger und wird nicht geladen.' }
+};
+
+function lebenKennung(b) {
+  const geraet = typeof b.geraet === 'string' ? b.geraet : '';
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(geraet)) throw new HttpFehler(400, 'Die Gerätekennung ist ungültig.', { feld: 'geraet' });
+  if (!Number.isSafeInteger(b.seit) || b.seit <= 0) throw new HttpFehler(400, 'Der Beginn der Wache fehlt.', { feld: 'seit' });
+  return { geraet, seit: b.seit };
+}
+
+async function wacheLebt(request, env, db, jetzt) {
+  const a = await authentifizieren(request, db, jetzt);
+  const k = lebenKennung(await bodyLesen(request));
+  await bremsen(db, 'lebt:' + a.id, 120, 10 * MINUTE, jetzt, 'Es wurden zu viele Lebenszeichen gesendet.');
+  const alt = await db.prepare('SELECT wache_seit, beendet FROM wache_leben WHERE nutzer_id = ? AND geraet = ?').bind(a.id, k.geraet).first();
+  if (alt && alt.beendet && alt.wache_seit >= k.seit) return { ok: true, beendet: true };
+  if (alt && alt.wache_seit > k.seit) return { ok: true, beendet: false };
+  await db.prepare('INSERT INTO wache_leben (nutzer_id, geraet, wache_seit, am, gewarnt, beendet) VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT(nutzer_id, geraet) DO UPDATE SET wache_seit = excluded.wache_seit, am = excluded.am, gewarnt = 0, beendet = 0')
+    .bind(a.id, k.geraet, k.seit, jetzt).run();
+  return { ok: true, beendet: false };
+}
+
+/* Abmelden: Die Wache mit diesem Beginn (oder eine frühere) ist beendet, es kommt keine Warnung mehr. */
+async function wacheAb(request, env, db, jetzt) {
+  const a = await authentifizieren(request, db, jetzt);
+  const k = lebenKennung(await bodyLesen(request));
+  await db.prepare('INSERT INTO wache_leben (nutzer_id, geraet, wache_seit, am, gewarnt, beendet) VALUES (?, ?, ?, ?, 0, 1) ON CONFLICT(nutzer_id, geraet) DO UPDATE SET wache_seit = excluded.wache_seit, am = excluded.am, beendet = 1 WHERE wache_leben.wache_seit <= excluded.wache_seit')
+    .bind(a.id, k.geraet, k.seit, jetzt).run();
+  return { ok: true };
+}
+
+async function wacheMeldung(request, env, db, jetzt) {
+  const a = await authentifizieren(request, db, jetzt);
+  const b = await bodyLesen(request);
+  const eigenes = typeof b.geraet === 'string' && /^[A-Za-z0-9_-]{4,64}$/.test(b.geraet) ? b.geraet : '';
+  const text = typeof b.art === 'string' && Object.prototype.hasOwnProperty.call(WACHE_MELDUNGEN, b.art) ? WACHE_MELDUNGEN[b.art] : null;
+  if (!text) throw new HttpFehler(400, 'Diese Meldung kennt der Dienst nicht.', { feld: 'art' });
+  await bremsen(db, 'meldung:' + a.id, 12, 10 * MINUTE, jetzt, 'Es wurden zu viele Meldungen gesendet. Bitte warte einige Minuten.');
+  const s = await nachrichtenSenden(env, db, a, eigenes, text, jetzt);
+  let mail = false;
+  try { mail = !!(await mailSenden(env, a.email, text.titel, text.text + '\n\nDiese Nachricht kommt von einer Wache in deinem MobiMory-Konto.')).gesendet; } catch (err) { mail = false; }
+  return { ok: true, push: s.gesendet, fehler: s.fehler, mail };
+}
+
+/* Läuft mit dem Auslöser (alle 5 Minuten). Je Ausfall genau eine Warnung. Geht gar nichts hinaus, versucht es der nächste Lauf noch einmal. */
+export async function stillePruefen(env, db, jetzt) {
+  const ergebnis = { gewarnt: 0, fehler: 0 };
+  let zeilen;
+  try {
+    await db.prepare('DELETE FROM wache_leben WHERE am <= ?').bind(jetzt - LEBEN_BEHALTEN).run();
+    zeilen = (await db.prepare('SELECT w.nutzer_id AS nutzer_id, w.geraet AS geraet, w.am AS am, n.email AS email FROM wache_leben w JOIN nutzer n ON n.id = w.nutzer_id WHERE w.beendet = 0 AND w.gewarnt = 0 AND w.am <= ? ORDER BY w.am LIMIT 50').bind(jetzt - LEBEN_STILL).all()).results || [];
+  } catch (e) { if (fehltTabelle(e)) return ergebnis; throw e; }
+  for (const z of zeilen) {
+    try {
+      await db.prepare('UPDATE wache_leben SET gewarnt = 1 WHERE nutzer_id = ? AND geraet = ? AND am = ?').bind(z.nutzer_id, z.geraet, z.am).run();
+      let push = 0, mail = false;
+      try { push = (await nachrichtenSenden(env, db, { id: z.nutzer_id }, z.geraet, VERSTUMMT_TEXT, jetzt)).gesendet; } catch (e) { push = 0; }
+      const zeit = new Date(z.am).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      try { mail = !!(await mailSenden(env, z.email, VERSTUMMT_TEXT.titel, VERSTUMMT_TEXT.text + '\n\nLetztes Lebenszeichen: ' + zeit + ' Uhr (deutsche Zeit).\nMögliche Gründe: Gerät aus oder Akku leer, kein Mobilfunk, App beendet.\n\nDiese Nachricht kommt von deinem MobiMory-Konto.')).gesendet; } catch (e) { mail = false; }
+      if (push || mail) ergebnis.gewarnt += 1;
+      else {
+        ergebnis.fehler += 1;
+        await db.prepare('UPDATE wache_leben SET gewarnt = 0 WHERE nutzer_id = ? AND geraet = ? AND am = ?').bind(z.nutzer_id, z.geraet, z.am).run();
+      }
+    } catch (e) { ergebnis.fehler += 1; }
+  }
+  return ergebnis;
 }
 
 /* ---------- 13j: Person über Bord an die anderen Geräte (seit 2.0.134) ---------- */
@@ -3162,6 +3244,9 @@ export async function behandeln(request, env, optionen) {
       'POST /wache/position': wachePosition,
       'GET /wache/lage': wacheLage,
       'POST /wache/beenden': wacheEnde,
+      'POST /wache/lebt': wacheLebt,
+      'POST /wache/ab': wacheAb,
+      'POST /wache/meldung': wacheMeldung,
       'POST /mob/melden': mobMelden,
       'GET /mob/lage': mobLage,
       'POST /mob/abgesetzt': mobAbgesetzt,
@@ -3177,7 +3262,7 @@ export async function behandeln(request, env, optionen) {
     return antwort(200, erg, cors);
   } catch (e) {
     if (e instanceof HttpFehler) return antwort(e.status, Object.assign({ ok: false, error: e.message }, e.extra), cors);
-    if (e && /no such table/i.test(String(e.message || e))) return antwort(503, { ok: false, error: 'Im Dienst fehlen Tabellen in der Datenbank. Die SQL-Zeilen der Einrichtung (Schritt 13b, 13d, 13c, 13e, 13e-5, 13g, 13h, 13i und 13j) müssen noch ausgeführt werden.' }, cors);
+    if (e && /no such table/i.test(String(e.message || e))) return antwort(503, { ok: false, error: 'Im Dienst fehlen Tabellen in der Datenbank. Die SQL-Zeilen der Einrichtung (Schritt 13b, 13d, 13c, 13e, 13e-5, 13g, 13h, 13i, 13j und 13t) müssen noch ausgeführt werden.' }, cors);
     return antwort(500, { ok: false, error: 'Im Dienst ist ein Fehler aufgetreten.' }, cors);
   }
 }
@@ -4074,11 +4159,20 @@ export async function waechterPruefen(env, db, jetzt) {
 
 export default {
   fetch(request, env) { return behandeln(request, env); },
-  /* Cron-Auslöser (wrangler-konto.jsonc, alle 15 Minuten): der Kosten-Wächter und die Erinnerungen vor dem Ablauf. Fehler stören nichts anderes, sie stehen im Protokoll. */
+  /* Cron-Auslöser (wrangler-konto.jsonc, seit 13t alle 5 Minuten): jedes Mal die Prüfung auf verstummte Wachgeräte. Kosten-Wächter und
+     Erinnerungen laufen wie bisher nur alle 15 Minuten. Fehler stören nichts anderes, sie stehen im Protokoll. */
   scheduled(event, env, ctx) {
-    const lauf = waechterPruefen(env, datenbank(env), Date.now()).then((r) => {
+    const stille = Promise.resolve().then(() => stillePruefen(env, datenbank(env), Date.now())).then((r) => {
+      if (r.gewarnt || r.fehler) console.log('Wachgeräte: gewarnt=' + r.gewarnt + ' fehlgeschlagen=' + r.fehler);
+    }).catch((e) => { console.log('Wachgeräte: Fehler ' + String(e && e.message || e)); });
+    const plan = event && typeof event.scheduledTime === 'number' ? new Date(event.scheduledTime).getUTCMinutes() : 0;
+    if (plan % 15 !== 0) {
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(stille);
+      return stille;
+    }
+    const lauf = stille.then(() => waechterPruefen(env, datenbank(env), Date.now()).then((r) => {
       console.log('Kosten-Wächter: geprüft=' + r.geprueft + ' Warnung=' + r.warnung + ' Gründe=' + r.gruende.join(',') + ' Mail=' + r.mail);
-    }).catch((e) => { console.log('Kosten-Wächter: Fehler ' + String(e && e.message || e)); })
+    })).catch((e) => { console.log('Kosten-Wächter: Fehler ' + String(e && e.message || e)); })
       .then(() => bestellungenAufraeumen(datenbank(env), Date.now()))
       .then(() => papiereWeg(env, datenbank(env), 'freigabe_id NOT IN (SELECT id FROM freigabe WHERE widerrufen_am IS NULL AND laeuft_ab > ?)', Date.now()))
       .then(() => erinnerungenSenden(env, datenbank(env), Date.now()))
