@@ -21,10 +21,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Neueste ZIP-Datei auspacken
+        run: |
+          ZIP=$(ls MobiMory-V2_*.zip | sort -V | tail -n 1)
+          echo "Verwendet wird: $ZIP"
+          mkdir app
+          unzip -q "$ZIP" -d app
+          if [ ! -f app/package.json ]; then
+            shopt -s dotglob
+            mv app/*/* app/
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm test
+      - name: Tests
+        working-directory: app
+        run: npm test
 
   veroeffentlichen:
     needs: tests
@@ -34,13 +46,24 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Neueste ZIP-Datei auspacken
+        run: |
+          ZIP=$(ls MobiMory-V2_*.zip | sort -V | tail -n 1)
+          echo "Verwendet wird: $ZIP"
+          mkdir app
+          unzip -q "$ZIP" -d app
+          if [ ! -f app/package.json ]; then
+            shopt -s dotglob
+            mv app/*/* app/
+          fi
       - uses: actions/configure-pages@v5
       - name: App-Dateien zusammenstellen
+        working-directory: app
         run: |
           mkdir _site
           cp -r index.html manifest.webmanifest sw.js .nojekyll css js icons lib handbuch _site/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
+          path: app/_site
       - id: deployment
         uses: actions/deploy-pages@v4
