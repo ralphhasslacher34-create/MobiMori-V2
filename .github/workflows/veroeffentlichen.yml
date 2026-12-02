@@ -1,8 +1,7 @@
-name: MobiMory pruefen
+name: Prüfen und veröffentlichen
 
-# Nur noch die Tests. Veroeffentlicht wird die App ueber Cloudflare (app.mobimory.com),
-# nicht mehr ueber GitHub Pages.
-
+# Bei jeder Änderung im Hauptzweig: erst die Tests, dann wird die App
+# auf GitHub Pages veröffentlicht (Adresse steht danach unter Settings > Pages).
 on:
   push:
     branches: [main]
@@ -10,20 +9,38 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
-  pruefen:
+  tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Neueste ZIP-Datei auspacken
-        run: |
-          ZIP=$(ls MobiMory-V2_*.zip | sort -V | tail -n 1)
-          echo "Verwendet wird: $ZIP"
-          mkdir app
-          unzip -q "$ZIP" -d app
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Pruefen
-        run: cd app && npm test
+          node-version: 22
+      - run: npm test
+
+  veroeffentlichen:
+    needs: tests
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: App-Dateien zusammenstellen
+        run: |
+          mkdir _site
+          cp -r index.html manifest.webmanifest sw.js .nojekyll css js icons lib handbuch _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
