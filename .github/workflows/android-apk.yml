@@ -30,6 +30,10 @@ jobs:
           echo "Verwendet wird: $ZIP"
           mkdir app
           unzip -q "$ZIP" -d app
+          if [ ! -f app/package.json ]; then
+            shopt -s dotglob
+            mv app/*/* app/
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
