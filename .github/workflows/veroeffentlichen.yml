@@ -1,7 +1,6 @@
-name: Prüfen und veröffentlichen
+name: MobiMory pruefen
 
-# Bei jeder Änderung im Hauptzweig: erst die Tests, dann wird die App
-# auf GitHub Pages veröffentlicht (Adresse steht danach unter Settings > Pages).
+# Prueft nur. Veroeffentlicht wird von Cloudflare (nicht GitHub Pages).
 on:
   push:
     branches: [main]
@@ -9,61 +8,31 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Neueste ZIP-Datei auspacken
-        run: |
-          ZIP=$(ls MobiMory-V2_*.zip | sort -V | tail -n 1)
-          echo "Verwendet wird: $ZIP"
-          mkdir app
-          unzip -q "$ZIP" -d app
-          if [ ! -f app/package.json ]; then
-            shopt -s dotglob
-            mv app/*/* app/
-          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Tests
-        working-directory: app
-        run: npm test
-
-  veroeffentlichen:
-    needs: tests
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Neueste ZIP-Datei auspacken
+      - name: Neueste ZIP auspacken
         run: |
-          ZIP=$(ls MobiMory-V2_*.zip | sort -V | tail -n 1)
-          echo "Verwendet wird: $ZIP"
-          mkdir app
-          unzip -q "$ZIP" -d app
-          if [ ! -f app/package.json ]; then
-            shopt -s dotglob
-            mv app/*/* app/
+          if ls MobiMory-V2_*.zip >/dev/null 2>&1; then
+            ZIP=$(ls MobiMory-V2_*.zip | sort -V | tail -n 1)
+            echo "Gepruefte ZIP: $ZIP"
+            mkdir app && unzip -q "$ZIP" -d app
+            if [ ! -f app/package.json ]; then
+              echo "FEHLER: package.json liegt nicht direkt in der ZIP. Cloudflare kann so nicht bauen."
+              exit 1
+            fi
+          else
+            mkdir /tmp/app && cp -r . /tmp/app && mv /tmp/app app
           fi
-      - uses: actions/configure-pages@v5
-      - name: App-Dateien zusammenstellen
-        working-directory: app
+      - name: Tests
+        run: cd app && npm test
+      - name: Probe der Veroeffentlichungs-Dateien
         run: |
-          mkdir _site
-          cp -r index.html manifest.webmanifest sw.js .nojekyll css js icons lib handbuch _site/
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: app/_site
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          cd app && mkdir _site
+          cp -r index.html manifest.webmanifest sw.js css js icons lib handbuch _site/
