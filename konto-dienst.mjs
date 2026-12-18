@@ -85,7 +85,7 @@
  */
 
 export const DIENST = 'mobimory-konto';
-export const VERSION = '14n';
+export const VERSION = '14p';
 
 /* Die Laufzeit von Cloudflare lehnt mehr als 100 000 Runden ab. Die Zahl steht im gespeicherten Wert, sie lässt sich später erhöhen. */
 export const PBKDF2_RUNDEN = 100000;
@@ -1879,13 +1879,16 @@ export function einladungsMail(sprache, m) {
   }
   const eins = m.anzahl === 1;
   const tag = (t) => String(t).replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
+  /* 2.0.203: Auch beim privaten Verleih ein Link „Fahrzeug annehmen“ wie beim Charter. Der Code steht nur noch klein dabei. */
+  const link = m.app ? m.app + '/?charter=' + m.code + '&mail=' + encodeURIComponent(m.an || '') + '&art=leihe' + (sprache === 'en' ? '&lang=en' : '') : '';
   if (sprache === 'en') {
     const ab = tag(m.ab) + (m.abZeit ? ', ' + m.abZeit : ''), bis = tag(m.bis) + (m.bisZeit ? ', ' + m.bisZeit : '');
     return {
       betreff: (m.charter ? (m.land ? 'Rental: ' : 'Charter: ') : '') + (eins ? 'A vehicle has been shared with you in MobiMory' : 'Vehicles have been shared with you in MobiMory'),
       text: (m.charter && m.basis ? m.basis + ' (' + m.von + ')' : m.von) + (m.charter ? (m.land ? ' rents you ' : ' charters you ') : ' lends you ') + (eins ? 'a vehicle' : m.anzahl + ' vehicles') + ' from ' + ab + ' to ' + bis + '.' + (m.planAb ? ' View and plan from ' + tag(m.planAb) + '.' : '') +
         (m.offen ? ' Your licence or proof is confirmed at handover. Until then you can view and plan.' : '') +
-        '\n\nYour code: ' + m.code + '\n\nSign in with this email address. ' + (m.charter ? 'Under Functions, open the tile with “Redeem a code” and enter the code. The code is valid until the end of the ' + (m.land ? 'rental.' : 'charter.') : 'Enter the code under Functions › Lending. The code is valid until the end of the loan.') +
+        (link ? '\n\nAccept the vehicle' + (m.fzName ? ' (' + m.fzName + ')' : '') + ': ' + link + '\n\nYour email address is already filled in. You get a 6-digit code by email, enter it, done.' : '') +
+        '\n\n' + (link ? 'If the link does not open, your invitation code: ' : 'Your code: ') + m.code + (link ? '\n(Enter it in MobiMory under More › Accept an invitation. ' : '\n\nSign in with this email address. ') + (m.charter ? 'Under Functions, open the tile with “Redeem a code” and enter the code. The code is valid until the end of the ' + (m.land ? 'rental.' : 'charter.') : (link ? 'The code is valid until the end of the loan.)' : 'Enter the code under Functions › Lending. The code is valid until the end of the loan.')) +
         (m.charter ? (m.land ? ' Accepting a booking is free.' : ' Accepting a charter booking is free.') : '') + '\n\nIf you are not expecting this invitation, ignore this email. Nothing will happen.'
     };
   }
@@ -1894,7 +1897,8 @@ export function einladungsMail(sprache, m) {
     betreff: (m.charter ? (m.land ? 'Vermietung: ' : 'Charter: ') : '') + (eins ? 'Ein Fahrzeug wurde für dich in MobiMory freigegeben' : 'Fahrzeuge wurden für dich in MobiMory freigegeben'),
     text: (m.charter && m.basis ? m.basis + ' (' + m.von + ')' : m.von) + (m.charter ? (m.land ? ' vermietet dir ' : ' verchartert dir ') : ' verleiht dir ') + (eins ? 'ein Fahrzeug' : m.anzahl + ' Fahrzeuge') + ' von ' + ab + ' bis ' + bis + '.' + (m.planAb ? ' Ansehen und planen ab ' + tag(m.planAb) + '.' : '') +
       (m.offen ? ' Dein Nachweis (zum Beispiel Führerschein) wird bei der Übergabe bestätigt. Bis dahin kannst du ansehen und planen.' : '') +
-      '\n\nDein Code: ' + m.code + '\n\nMelde dich mit dieser E-Mail-Adresse an. ' + (m.charter ? 'Öffne unter „Funktionen“ die Kachel mit „Code einlösen“ und trage den Code ein. Der Code gilt bis zum Ende ' + (m.land ? 'der Miete.' : 'des Charters.') : 'Code eintragen unter Funktionen › Verleih. Der Code gilt bis zum Ende des Verleihs.') +
+      (link ? '\n\nFahrzeug annehmen' + (m.fzName ? ' (' + m.fzName + ')' : '') + ': ' + link + '\n\nDeine E-Mail-Adresse ist dort schon eingetragen. Du bekommst einen 6-stelligen Code per E-Mail, gibst ihn ein, fertig.' : '') +
+      '\n\n' + (link ? 'Falls der Link nicht aufgeht, dein Einladungs-Code: ' : 'Dein Code: ') + m.code + (link ? '\n(Eintragen in MobiMory unter Mehr › Einladung annehmen. ' : '\n\nMelde dich mit dieser E-Mail-Adresse an. ') + (m.charter ? 'Öffne unter „Funktionen“ die Kachel mit „Code einlösen“ und trage den Code ein. Der Code gilt bis zum Ende ' + (m.land ? 'der Miete.' : 'des Charters.') : (link ? 'Der Code gilt bis zum Ende des Verleihs.)' : 'Code eintragen unter Funktionen › Verleih. Der Code gilt bis zum Ende des Verleihs.')) +
       (m.charter ? (m.land ? ' Die Annahme einer Buchung ist kostenlos.' : ' Die Annahme einer Charter-Buchung ist kostenlos.') : '') + '\n\nWenn du die Einladung nicht erwartest, ignoriere diese E-Mail. Es passiert nichts.'
   };
 }
@@ -1967,7 +1971,7 @@ async function freigabeEinladen(request, env, db, jetzt) {
   let r;
   try {
     const mail = einladungsMail(b.sprache, { von: a.email, anzahl: fahrzeuge.length, ab, bis: b.bis, planAb: planAb && planAb < ab ? planAb : null, code,
-      abZeit: zeit && zeit.ab, bisZeit: zeit && zeit.bis, charter: !!charter, basis: charter && charter.basis, offen: !bestaetigtAm, land: b.land === true, an: email, app: appUrl(env),
+      abZeit: zeit && zeit.ab, bisZeit: zeit && zeit.bis, charter: !!charter, basis: charter && charter.basis, offen: !bestaetigtAm, land: b.land === true, an: email, app: appUrl(env), fzName: typeof b.fahrzeugName === 'string' ? b.fahrzeugName.replace(/[\r\n]+/g, ' ').trim().slice(0, 64) : '',
       logbuch: !!charter && await einLogbuchAnEigner(db, dr, fahrzeuge) });
     const eigen = charter ? mailEigen(mailLesen(charter.mail), b.sprache, mn.gastName) : '';
     r = await mailSenden(env, email, mail.betreff, eigen + mail.text, null, absenderName(charter && charter.basis, b.sprache));
