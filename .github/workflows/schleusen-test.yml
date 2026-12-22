@@ -1,0 +1,35 @@
+name: Schleusen-Datentest
+on:
+  push:
+    branches: [datentest]
+    paths: ['.github/workflows/schleusen-test.yml']
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: Elsass laden, Strecke ausschneiden, Schleusen und Bruecken filtern
+        run: |
+          set -euo pipefail
+          mkdir ergebnis
+          start=$(date +%s)
+          curl -fsSL --retry 3 -o /tmp/alsace.osm.pbf https://download.geofabrik.de/europe/france/alsace-latest.osm.pbf
+          osmium extract -b 7.30,48.50,8.05,48.82 /tmp/alsace.osm.pbf -o /tmp/ausschnitt.osm.pbf
+          osmium tags-filter /tmp/ausschnitt.osm.pbf w/lock=yes n/waterway=lock_gate nwr/bridge:movable w/bridge=movable -o /tmp/treffer.osm.pbf
+          osmium export /tmp/treffer.osm.pbf --add-unique-id=type_id -f geojson -o ergebnis/treffer.geojson
+          {
+            echo "Laenderdatei Bytes: $(stat -c %s /tmp/alsace.osm.pbf)"
+            echo "Ergebnis Bytes: $(stat -c %s ergebnis/treffer.geojson)"
+            echo "Sekunden: $(( $(date +%s) - start ))"
+          } | tee ergebnis/info.txt
+      - name: Ergebnis im Testzweig ablegen
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add ergebnis
+          git commit -qm "Ergebnis Schleusen-Datentest"
+          git push -q
