@@ -1,0 +1,4 @@
+Laenderdatei Bytes 336207704
+Schleusen/Bruecken: Eintraege 51; Bytes 6332; gepackt 1642
+Haefen/Anleger: Eintraege 5360; Bytes 1211770; gepackt 200118
+Sekunden 100
