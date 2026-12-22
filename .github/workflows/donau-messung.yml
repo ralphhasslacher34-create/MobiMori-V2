@@ -1,0 +1,37 @@
+name: Donau-Messung
+on:
+  push:
+    branches: [datentest2]
+    paths: ['.github/workflows/donau-messung.yml']
+permissions:
+  contents: write
+jobs:
+  messen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: Laender nacheinander messen
+        run: |
+          set -uo pipefail
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          mkdir -p messung
+          for land in austria slovakia hungary croatia serbia romania bulgaria moldova ukraine; do
+            start=$(date +%s)
+            (
+              set -e
+              curl -fsSL --retry 3 -o /tmp/land.pbf https://download.geofabrik.de/europe/$land-latest.osm.pbf
+              osmium tags-filter --overwrite /tmp/land.pbf w/lock=yes n/waterway=lock_gate nwr/bridge:movable w/bridge=movable -o /tmp/s.pbf
+              osmium tags-filter --overwrite /tmp/land.pbf nwr/leisure=marina nwr/harbour=yes nwr/seamark:type=harbour,berth,anchorage,mooring nwr/man_made=pier,quay nwr/mooring nwr/waterway=fuel nwr/amenity=fuel nwr/seamark:small_craft_facility:category -o /tmp/h.pbf
+              osmium export --overwrite /tmp/s.pbf --add-unique-id=type_id -f geojson -o /tmp/s.geojson
+              osmium export --overwrite /tmp/h.pbf --add-unique-id=type_id -f geojson -o /tmp/h.geojson
+              echo "Laenderdatei Bytes $(stat -c %s /tmp/land.pbf)"
+              echo "Schleusen/Bruecken: $(python3 .github/skripte/kompakt.py /tmp/s.geojson)"
+              echo "Haefen/Anleger: $(python3 .github/skripte/kompakt.py /tmp/h.geojson)"
+            ) > messung/$land.txt 2>&1 || echo "FEHLER" >> messung/$land.txt
+            echo "Sekunden $(( $(date +%s) - start ))" >> messung/$land.txt
+            rm -f /tmp/land.pbf /tmp/*.geojson
+            git add messung && git commit -qm "Messung $land" && git push -q
+          done
