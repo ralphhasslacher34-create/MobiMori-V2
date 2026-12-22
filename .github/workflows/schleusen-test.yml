@@ -15,7 +15,7 @@ jobs:
       - name: Elsass laden, Strecke ausschneiden, Schleusen und Bruecken filtern
         run: |
           set -euo pipefail
-          mkdir ergebnis
+          mkdir -p ergebnis; rm -f ergebnis/*
           start=$(date +%s)
           curl -fsSL --retry 3 -o /tmp/alsace.osm.pbf https://download.geofabrik.de/europe/france/alsace-latest.osm.pbf
           osmium extract -b 7.30,48.50,8.05,48.82 /tmp/alsace.osm.pbf -o /tmp/ausschnitt.osm.pbf
