@@ -21,7 +21,10 @@ jobs:
           osmium extract -b 7.30,48.50,8.05,48.82 /tmp/alsace.osm.pbf -o /tmp/ausschnitt.osm.pbf
           osmium tags-filter /tmp/ausschnitt.osm.pbf w/lock=yes n/waterway=lock_gate nwr/bridge:movable w/bridge=movable -o /tmp/treffer.osm.pbf
           osmium export /tmp/treffer.osm.pbf --add-unique-id=type_id -f geojson -o ergebnis/treffer.geojson
+          osmium tags-filter /tmp/ausschnitt.osm.pbf nwr/leisure=marina nwr/harbour=yes nwr/seamark:type=harbour,berth,anchorage,mooring nwr/man_made=pier,quay nwr/mooring nwr/waterway=fuel nwr/amenity=fuel nwr/seamark:small_craft_facility:category -o /tmp/haefen.osm.pbf
+          osmium export /tmp/haefen.osm.pbf --add-unique-id=type_id -f geojson -o ergebnis/haefen.geojson
           {
+            echo "Haefen Bytes: $(stat -c %s ergebnis/haefen.geojson)"
             echo "Laenderdatei Bytes: $(stat -c %s /tmp/alsace.osm.pbf)"
             echo "Ergebnis Bytes: $(stat -c %s ergebnis/treffer.geojson)"
             echo "Sekunden: $(( $(date +%s) - start ))"
@@ -31,5 +34,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add ergebnis
-          git commit -qm "Ergebnis Schleusen-Datentest"
+          git commit --allow-empty -qm "Ergebnis Schleusen-Datentest"
           git push -q
