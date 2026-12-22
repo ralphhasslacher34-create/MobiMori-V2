@@ -1,0 +1,3 @@
+Laenderdatei Bytes: 132762493
+Ergebnis Bytes: 40081
+Sekunden: 18
