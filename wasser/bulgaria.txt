@@ -1,0 +1,4 @@
+Wege alle 4602, gepackt 397281
+Wege befahrbar+Kanaele 1333, gepackt 50350
+Wege nur befahrbar gekennzeichnet 109, gepackt 12530
+Sekunden 16
