@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 TAGS = {'name','seamark:name','operator','leisure','harbour','seamark:type','man_made','mooring','waterway','amenity','boat','fee','power_supply',
  'drinking_water','shower','phone','contact:phone','website','contact:website','url','fuel','seamark:small_craft_facility:category','lock','lock_name',
  'bridge','bridge:movable','bridge:name','maxheight:physical','maxwidth','maxlength','maxdraft','seamark:bridge:clearance_height',
- 'seamark:bridge:clearance_height_closed','access','industrial','seamark:harbour:category','harbour:category'}
+ 'seamark:bridge:clearance_height_closed','access','industrial','opening_hours','seamark:harbour:category','harbour:category'}
 JA = {'yes','designated','permissive','permit','private_yes','official'}
 NEIN = {'no','private'}
 def kennung(fid):
