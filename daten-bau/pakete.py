@@ -101,28 +101,31 @@ def wasser(pfad):
     for wid, p, pts in wege:
         frei = p.get('lock') == 'yes' or p.get('waterway') == 'fairway'
         teil = [pts[0]]
+        art = 1 if p.get('lock') == 'yes' else 0
         for a, b in zip(pts, pts[1:]):
             zu = False
             if not frei:
                 x1, y1 = zelle(a); x2, y2 = zelle(b)
                 zu = b in punkte or any(schnitt(a, b, c, d) for i in range(min(x1,x2), max(x1,x2)+1) for j in range(min(y1,y2), max(y1,y2)+1) for c, d in sperren.get((i,j), ()))
             if zu:
+                # Nicht trennen, nur markieren (Art 2): Die Berechnung nimmt diesen Schritt nur, wenn es keinen Weg ueber eine Schleuse gibt.
                 gesperrt.append(f'{wid} {p.get("name")} {b[1]/1e5:.4f},{b[0]/1e5:.4f}')
-                if len(teil) > 1: stuecke.append((wid, p, teil))
+                if len(teil) > 1: stuecke.append((wid, p, teil, art))
+                stuecke.append((wid, p, [a, b], 2))
                 teil = [b]
             else: teil.append(b)
-        if len(teil) > 1: stuecke.append((wid, p, teil))
-    zaehl = Counter(pt for _,_,pts in stuecke for pt in set(pts))
+        if len(teil) > 1: stuecke.append((wid, p, teil, art))
+    zaehl = Counter(pt for _,_,pts,_ in stuecke for pt in set(pts))
     fest = {pt for pt, c in zaehl.items() if c > 1}
     aus, netz = [], set()
-    for wid, p, pts in stuecke:
+    for wid, p, pts, art in stuecke:
         for a, b in zip(pts, pts[1:]):
             k = max(1, int(max(abs(b[0]-a[0]), abs(b[1]-a[1])) // 800))
             for i in range(k+1): netz.add(zelle((a[0]+(b[0]-a[0])*i//k, a[1]+(b[1]-a[1])*i//k)))
         d = duenn(pts, fest)
         flachl = [d[0][0], d[0][1]]
         for a, b in zip(d, d[1:]): flachl += [b[0]-a[0], b[1]-a[1]]
-        aus.append([wid, p.get('name'), 1 if p.get('lock') == 'yes' else 0, flachl])
+        aus.append([wid, p.get('name'), art, flachl])
     return aus, gesperrt, netz
 def schreibe(pfad, obj):
     b = gzip.compress(json.dumps(obj, ensure_ascii=False, separators=(',',':')).encode(), 9, mtime=0)
@@ -143,4 +146,4 @@ a = schreibe(f'{ziel}/{code}.json.gz', {'code': code, 'stand': stand, 'elements'
 b = schreibe(f'{ziel}/{code}-wasser.json.gz', {'code': code, 'stand': stand, 'wege': w})
 json.dump({'code': code, 'stand': stand, 'orte': a, 'wasser': b, 'zellen': sorted(zellen)}, open(f'{ziel}/{code}.info.json', 'w'), separators=(',',':'))
 open(f'{ziel}/{code}.gesperrt.txt', 'w', encoding='utf-8').write('\n'.join(gesperrt))
-print(f'{code}: Orte {len(o)} ({a} B), Wege {len(w)} ({b} B), an Wehren getrennt {len(gesperrt)}')
+print(f'{code}: Orte {len(o)} ({a} B), Wege {len(w)} ({b} B), an Wehren markiert {len(gesperrt)}')
