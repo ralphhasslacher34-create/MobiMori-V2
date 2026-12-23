@@ -1,0 +1,33 @@
+name: Wasserwege-Messung
+on:
+  push:
+    branches: [datentest3]
+    paths: ['.github/workflows/wasser-messung.yml']
+permissions:
+  contents: write
+jobs:
+  messen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: Laender nacheinander
+        run: |
+          set -uo pipefail
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          mkdir -p wasser
+          for pfad in france luxembourg belgium netherlands germany austria slovakia hungary croatia serbia romania bulgaria moldova ukraine; do
+            start=$(date +%s)
+            (
+              set -e
+              curl -fsSL --retry 3 -o /tmp/land.pbf https://download.geofabrik.de/europe/$pfad-latest.osm.pbf
+              osmium tags-filter --overwrite /tmp/land.pbf w/waterway=river,canal,fairway w/lock=yes -o /tmp/w.pbf
+              osmium export --overwrite /tmp/w.pbf --geometry-types=linestring --add-unique-id=type_id -f geojsonseq -o /tmp/w.seq
+              python3 -I .github/skripte/wasser.py /tmp/w.seq $pfad wasser
+            ) > wasser/$pfad.txt 2>&1 || echo "FEHLER" >> wasser/$pfad.txt
+            echo "Sekunden $(( $(date +%s) - start ))" >> wasser/$pfad.txt
+            rm -f /tmp/land.pbf /tmp/w.pbf /tmp/w.seq
+            git add wasser && git commit -qm "Wasser $pfad" && git push -q
+          done
